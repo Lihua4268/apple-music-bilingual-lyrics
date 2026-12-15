@@ -1,0 +1,1523 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>中日歌词</title>
+<style>
+  :root {
+    --fs: 48px; --gap: .55; --origin: left; --align: left; --justify: flex-start;
+    --font-ja: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "PingFang SC", "Noto Sans CJK JP", sans-serif;
+    --font-zh: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", sans-serif;
+    --ease-spring: cubic-bezier(.32, 1.28, .64, 1);
+    --ease-out: cubic-bezier(.22, 1, .36, 1);
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: #14151a; color: #fff; font-family: var(--font-zh); overflow: hidden;
+    user-select: none; -webkit-user-select: none; -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility;
+  }
+
+  /* 1/16 分辨率流体封面背景 + GPU 放大，等效 ~59px 高斯模糊，省 ~94% 着色像素 */
+  #bg {
+    position: fixed; left: -3%; top: -3%; width: 26%; height: 26%; z-index: -3; pointer-events: none;
+    transform-origin: 0 0; transform: scale(4.1);
+    filter: blur(14.5px) saturate(1.62) brightness(var(--bg-bright, .82)); transition: filter 1.4s ease;
+  }
+  #scrim {
+    position: fixed; inset: 0; z-index: -2; pointer-events: none;
+    background: radial-gradient(125% 95% at 28% 42%, transparent 0%, rgba(0,0,0,.3) 100%), linear-gradient(180deg, rgba(0,0,0,.1), rgba(0,0,0,.2));
+  }
+  #grain {
+    position: fixed; inset: 0; z-index: -1; pointer-events: none; opacity: .045; mix-blend-mode: overlay;
+    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='128' height='128'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+  }
+
+  /* 歌词舞台 */
+  #main { position: fixed; inset: 0; display: flex; align-items: stretch; justify-content: center; padding: 0 6vw; }
+  #viewport {
+    position: relative; width: 100%; max-width: 1500px; height: 100%; overflow: hidden;
+    -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 13%, #000 84%, transparent 100%);
+    mask-image: linear-gradient(180deg, transparent 0%, #000 13%, #000 84%, transparent 100%);
+  }
+  #lyrics { position: absolute; inset: 0; }
+  #lyrics.enter { animation: lyricsIn .75s var(--ease-out) both; }
+  @keyframes lyricsIn { from { opacity: 0; transform: translateY(24px); } to { opacity: 1; transform: none; } }
+
+  .line {
+    position: absolute; left: 0; right: 0; top: 0; font-size: var(--fs);
+    padding: calc(var(--gap) * .48em) 0; text-align: var(--align);
+    transform-origin: var(--origin) 50%; contain: layout style; --a: 0;
+  }
+  .line:not(.gap) { cursor: pointer; }
+  body:not(.float) .line { padding-left: .36em; padding-right: .36em; }
+  body:not(.float) .line:not(.gap)::before {
+    content: ""; position: absolute; inset: .1em 0; border-radius: .34em; z-index: -1;
+    background: rgba(255,255,255,0); transition: background .18s ease; pointer-events: none;
+  }
+  body:not(.float) .line:not(.gap):hover::before { background: rgba(255,255,255,.055); }
+  body:not(.float) .line:not(.gap):active::before { background: rgba(255,255,255,.105); }
+  .line.vis { will-change: transform, filter, opacity; }
+  .line .ja {
+    font-family: var(--font-ja); font-weight: 700; line-height: 1.22; letter-spacing: -.012em;
+    color: rgba(255,255,255, calc(.46 + var(--a) * .54)); word-break: auto-phrase; overflow-wrap: anywhere;
+  }
+  .line.active .ja { text-shadow: 0 4px 28px rgba(0,0,0,.22); }
+  /* 仅激活行启用柔和逐字扫光与微抬，亮度随 --a 平滑渐入，避免换句瞬间突兀亮起或强对比抢跑感 */
+  .line.active .w {
+    display: inline-block; color: transparent; -webkit-background-clip: text; background-clip: text;
+    background-image: linear-gradient(90deg,
+      rgba(255,255,255, calc(.46 + var(--a) * .54)) calc(var(--f,0) * 124% - 24%),
+      rgba(255,255,255, calc(.46 + var(--a) * .36)) calc(var(--f,0) * 124%));
+    padding: .1em 0; margin: -.1em 0; transform: translate3d(0, calc(var(--l,0) * var(--a) * -.032em), 0);
+  }
+  .line .zh {
+    font-size: .56em; font-weight: 500; line-height: 1.34; margin-top: .26em;
+    color: rgba(255,255,255, calc(.36 + var(--a) * .54)); letter-spacing: .012em;
+  }
+  body.bilingual .line .zh { min-height: 1.34em; }
+  body:not(.bilingual) .line .zh:empty { display: none; }
+  .line .zh.fresh { animation: zhIn .55s var(--ease-out) both; }
+  @keyframes zhIn { from { opacity: 0; transform: translateY(.24em); filter: blur(3px); } to { opacity: 1; transform: none; filter: none; } }
+
+  /* 间奏呼吸圆点（收起时不拦截下层歌词的鼠标与双击事件） */
+  .line.gap { padding: calc(var(--gap) * .48em + .14em) 0; }
+  .line.gap:not(.open) { pointer-events: none; }
+  .dots {
+    display: flex; justify-content: var(--justify); height: .8em; align-items: center;
+    transform: scale(0); opacity: 0; transform-origin: var(--origin) 50%;
+    transition: transform .65s var(--ease-spring), opacity .4s ease;
+  }
+  .gap.open .dots { transform: scale(1); opacity: 1; }
+  .gap.open.ending .dots { transform: scale(.001); opacity: 0; transition: transform .45s cubic-bezier(.5,0,.75,0), opacity .45s ease; }
+  .breathe { display: flex; gap: .26em; transform-origin: var(--origin) 50%; }
+  .gap.open .breathe { animation: breathe 2.8s ease-in-out infinite; }
+  @keyframes breathe { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.14); } }
+  .dots i { display: block; width: .25em; height: .25em; border-radius: 50%; background: #fff; opacity: var(--d, .3); }
+
+  #status {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: var(--justify);
+    text-align: var(--align); font-size: clamp(20px, 3.2vmin, 40px); font-weight: 700;
+    color: rgba(255,255,255,.52); pointer-events: none; transition: opacity .4s ease, visibility .4s;
+  }
+  #status.hidden { opacity: 0; visibility: hidden; }
+  .thinking { display: inline-flex; gap: .22em; margin-left: .35em; vertical-align: middle; }
+  .thinking i { width: .22em; height: .22em; border-radius: 50%; background: currentColor; animation: think 1.4s ease-in-out infinite; }
+  .thinking i:nth-child(2) { animation-delay: .18s; }
+  .thinking i:nth-child(3) { animation-delay: .36s; }
+  @keyframes think { 0%, 80%, 100% { opacity: .25; transform: scale(.8); } 40% { opacity: 1; transform: scale(1); } }
+
+  /* 专辑模式 & 歌词模式栏 */
+  #player {
+    position: fixed; left: 0; top: 0; bottom: 0; width: clamp(290px, 33vw, 500px);
+    display: none; flex-direction: column; justify-content: center; padding: 6vh 2.2vw 6vh 4.2vw; z-index: 2;
+  }
+  body.album #player { display: flex; }
+  body.album #main { padding: 0 5vw 0 calc(clamp(290px, 33vw, 500px) + 3vw); }
+  body.album #bottom { display: none; }
+  body.album #viewport { max-width: none; }
+
+  #cover {
+    width: 100%; aspect-ratio: 1/1; border-radius: clamp(12px, 1.15vw, 18px);
+    background: rgba(255,255,255,.08) center/cover no-repeat;
+    box-shadow: 0 2px 8px rgba(0,0,0,.14), 0 28px 68px rgba(0,0,0,.4);
+    transition: transform .85s var(--ease-spring), box-shadow .85s ease; position: relative; overflow: hidden;
+  }
+  #cover::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px rgba(255,255,255,.1); }
+  body.paused #cover { transform: scale(.87); box-shadow: 0 2px 6px rgba(0,0,0,.1), 0 14px 38px rgba(0,0,0,.28); }
+  #pmeta { margin-top: 26px; min-width: 0; }
+  #ptitle { font-size: clamp(18px, 1.5vw, 24px); font-weight: 700; letter-spacing: -.01em; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  #partist, #artist { font-size: clamp(14px, 1.18vw, 18px); color: rgba(255,255,255,.62); margin-top: 3px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .bar { position: relative; height: 5px; border-radius: 99px; background: rgba(255,255,255,.2); overflow: hidden; }
+  .bar > div { position: absolute; inset: 0; background: rgba(255,255,255,.86); transform-origin: left center; transform: scaleX(0); }
+  #ptrack { margin-top: 20px; }
+  #ptime, #times { font-size: 12.5px; font-weight: 600; color: rgba(255,255,255,.52); font-variant-numeric: tabular-nums; }
+  #ptime { display: flex; justify-content: space-between; margin-top: 8px; }
+  .pacts { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 22px; }
+
+  #bottom {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 2;
+    display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 16px 6vw 3vh;
+    background: linear-gradient(180deg, transparent 0%, rgba(0,0,0,.22) 100%);
+  }
+  #track, #nowplaying { width: min(1200px, 88vw); }
+  #nowplaying { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; }
+  #titles { min-width: 0; }
+  #title { font-size: clamp(16px, 1.4vw, 22px); font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #times { white-space: nowrap; padding-bottom: 3px; }
+  #tools { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+  body:not(.album):not(.pip):not(.float) #main { padding-bottom: 142px; }
+
+  .pacts, #tools { transition: opacity .55s ease, transform .55s var(--ease-out); }
+  body.idle .pacts, body.idle #tools { opacity: 0; transform: translateY(6px); pointer-events: none; }
+  body.idle.fullscreen { cursor: none; }
+
+  /* 毛玻璃控件与弹窗 */
+  button, .btn {
+    -webkit-appearance: none; appearance: none; font: inherit; font-size: 13.5px; font-weight: 600; letter-spacing: .01em;
+    color: rgba(255,255,255,.92); background: rgba(255,255,255,.12); border: none; border-radius: 999px;
+    padding: 8px 16px; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 6px;
+    -webkit-backdrop-filter: blur(22px) saturate(1.7); backdrop-filter: blur(22px) saturate(1.7);
+    box-shadow: inset 0 0 0 .5px rgba(255,255,255,.16), inset 0 1px 0 rgba(255,255,255,.14), 0 4px 16px rgba(0,0,0,.12);
+    transition: background .2s ease, transform .3s var(--ease-spring);
+  }
+  button:hover, .btn:hover { background: rgba(255,255,255,.2); }
+  button:active, .btn:active { transform: scale(.94); transition-duration: .1s; }
+  button:focus-visible, .btn:focus-visible { outline: 2px solid rgba(255,255,255,.6); outline-offset: 2px; }
+
+  #pill {
+    position: fixed; right: 22px; top: 18px; z-index: 5; display: inline-flex; align-items: center; gap: 8px;
+    max-width: min(500px, 70vw); font-size: 13px; font-weight: 600; color: rgba(255,255,255,.88);
+    padding: 7px 14px 7px 12px; border-radius: 999px; background: rgba(28,28,34,.4);
+    -webkit-backdrop-filter: blur(22px) saturate(1.7); backdrop-filter: blur(22px) saturate(1.7);
+    box-shadow: inset 0 0 0 .5px rgba(255,255,255,.15), 0 6px 24px rgba(0,0,0,.2);
+    opacity: 0; transform: translateY(-8px) scale(.96); pointer-events: none;
+    transition: opacity .35s ease, transform .45s var(--ease-spring);
+  }
+  #pill.show { opacity: 1; transform: none; }
+  #pill.err { color: #ffd4ce; background: rgba(120,30,25,.42); }
+  #pill .txt { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .spinner { width: 12px; height: 12px; flex: 0 0 12px; border-radius: 50%; border: 2px solid rgba(255,255,255,.25); border-top-color: #fff; animation: spin .8s linear infinite; }
+  #pill.err .spinner { display: none; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  #settings {
+    position: fixed; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center;
+    background: rgba(0,0,0,.28); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+    opacity: 1; visibility: visible; transition: opacity .26s ease, visibility .26s;
+  }
+  #settings.hidden { opacity: 0; visibility: hidden; pointer-events: none; }
+  #settingsBox {
+    width: min(550px, 92vw); max-height: min(92vh, 660px); overflow-y: auto; overscroll-behavior: contain;
+    background: rgba(38,39,46,.66); border-radius: 24px; padding: 20px 22px 18px;
+    -webkit-backdrop-filter: blur(38px) saturate(1.8); backdrop-filter: blur(38px) saturate(1.8);
+    box-shadow: inset 0 0 0 .5px rgba(255,255,255,.18), inset 0 1px 0 rgba(255,255,255,.1), 0 36px 96px rgba(0,0,0,.48);
+    display: flex; flex-direction: column; gap: 13px; transform: scale(1); transition: transform .42s var(--ease-spring);
+  }
+  #settings.hidden #settingsBox { transform: scale(.93); }
+  #settingsBox h3 { margin: 0 0 2px; font-size: 18px; font-weight: 700; letter-spacing: -.01em; }
+  .srow { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  body.float .srow.multi-only { opacity: .45; }
+  .srow > label { font-size: 14px; font-weight: 500; color: rgba(255,255,255,.72); white-space: nowrap; }
+  .seg { display: flex; gap: 2px; background: rgba(0,0,0,.22); padding: 3px; border-radius: 999px; box-shadow: inset 0 0 0 .5px rgba(255,255,255,.08); }
+  .seg button { background: transparent; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; padding: 6px 13px; font-size: 13px; color: rgba(255,255,255,.66); }
+  .seg button:hover { background: rgba(255,255,255,.08); }
+  .seg button.on { background: rgba(255,255,255,.22); color: #fff; box-shadow: inset 0 0 0 .5px rgba(255,255,255,.14), 0 2px 8px rgba(0,0,0,.16); }
+  #settingsBox .acts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+  #settingsBox .foot { display: flex; justify-content: space-between; align-items: center; border-top: .5px solid rgba(255,255,255,.12); padding-top: 14px; margin-top: 2px; }
+  #settingsBox .hint { font-size: 12.5px; color: rgba(255,255,255,.44); }
+  #closeSettings { background: rgba(255,255,255,.92); color: #111; }
+  #closeSettings:hover { background: #fff; }
+  @media (max-height: 460px), (max-width: 480px) {
+    #settingsBox { width: min(520px, 95vw); padding: 14px 16px 12px; gap: 8px; border-radius: 18px; }
+    #settingsBox h3 { font-size: 15px; }
+    .srow > label { font-size: 12.5px; }
+    .seg button { padding: 4px 10px; font-size: 12px; }
+    #settingsBox .acts button, #settingsBox .acts .btn, #closeSettings { padding: 6px 12px; font-size: 12px; }
+    #settingsBox .foot { padding-top: 10px; }
+  }
+
+  body.pip #main { padding: 0 5vw; }
+  body.pip #bottom, body.pip #player { display: none !important; }
+  body.pip #pill:not(.toast) { display: none !important; }
+  body.pip #viewport { -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 18%, #000 82%, transparent 100%); mask-image: linear-gradient(180deg, transparent 0%, #000 18%, #000 82%, transparent 100%); }
+  #pipNote { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; font-size: 19px; font-weight: 600; color: rgba(255,255,255,.45); }
+  body.has-pip #pipNote { display: flex; }
+
+  /* Mac 原生置顶悬浮窗：透底毛玻璃 HUD 与顶部迷你控制条 */
+  body.transparent { background: transparent; }
+  body.transparent #bg, body.transparent #grain { display: none; }
+  body.transparent #scrim { background: rgba(14,15,20,.16); }
+  #nativeBar {
+    position: fixed; left: 14px; top: 12px; z-index: 20; display: none; gap: 6px;
+    transition: opacity .45s ease, transform .45s var(--ease-out);
+  }
+  body.native:not(.float) #nativeBar { display: flex; }
+  body.idle #nativeBar, body.locked #nativeBar { opacity: 0; transform: translateY(-5px); pointer-events: none; }
+  #nativeBar button { font-size: 12px; padding: 5px 11px; background: rgba(24,25,30,.46); }
+  #nativeBar button:hover { background: rgba(255,255,255,.22); }
+
+  /* 悬浮模式（专为 <=1/5 屏幕小窗打造：仅保留单行核心歌词，其余 UI 极致微缩并在静置时完全隐去） */
+  body.float #bottom, body.float #player { display: none !important; }
+  body.float #main { padding: clamp(5px, 4.5vh, 16px) clamp(12px, 3.2vw, 44px) clamp(7px, 5vh, 18px); }
+  body.float #viewport { max-width: none; -webkit-mask-image: none; mask-image: none; }
+  body.float .line { padding: .08em 0; }
+  body.float .line .ja { line-height: 1.18; text-shadow: 0 2px 20px rgba(0,0,0,.32); }
+  body.float .line .zh {
+    font-size: .54em; line-height: 1.28; margin-top: .2em; min-height: 0;
+    color: rgba(255,255,255, calc(.52 + var(--a) * .4)); text-shadow: 0 1px 12px rgba(0,0,0,.28);
+  }
+  body.float .line .zh:empty { display: none; }
+  body.float .line.gap { padding: .12em 0; }
+  body.float #status { font-size: clamp(13px, min(14vh, 4.2vw), 24px); padding: 0 8px; }
+  body.float #pill {
+    top: auto; bottom: 6px; right: 8px; font-size: 10.5px; padding: 2px 8px; gap: 5px;
+    max-width: 82vw; background: rgba(20,21,26,.65);
+  }
+  body.float #pill .spinner { width: 9px; height: 9px; flex-basis: 9px; border-width: 1.5px; }
+
+  #floatBar {
+    position: fixed; left: 0; right: 0; bottom: 0; height: 2px; z-index: 18;
+    background: rgba(255,255,255,.08); pointer-events: none; display: none;
+  }
+  body.float #floatBar { display: block; }
+  #ffill { height: 100%; background: rgba(255,255,255,.55); transform-origin: left center; transform: scaleX(0); }
+
+  #floatHud {
+    position: fixed; left: 0; right: 0; top: 0; z-index: 22;
+    display: none; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 5px 9px 10px;
+    background: linear-gradient(180deg, rgba(10,11,15,.46) 0%, transparent 100%);
+    transition: opacity .28s ease, transform .28s var(--ease-out);
+  }
+  body.float #floatHud, body.in-pip #floatHud { display: flex; }
+  body.idle #floatHud, body.locked #floatHud { opacity: 0; transform: translateY(-4px); pointer-events: none; }
+  #fmeta {
+    font-size: 11px; font-weight: 600; color: rgba(255,255,255,.56);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;
+    text-shadow: 0 1px 6px rgba(0,0,0,.35);
+  }
+  #fbtns { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; margin-left: auto; }
+  #fbtns button {
+    display: none; font-size: 10.5px; font-weight: 600; height: 20px; padding: 0 7.5px;
+    border-radius: 999px; background: rgba(24,25,31,.52); color: rgba(255,255,255,.86);
+    box-shadow: inset 0 0 0 .5px rgba(255,255,255,.16), 0 2px 8px rgba(0,0,0,.18);
+  }
+  #fbtns button:hover { background: rgba(255,255,255,.24); color: #fff; }
+  body.native:not(.in-pip) #fbtns button.fnative { display: inline-flex; }
+  body.in-pip #fbtns button.fpip { display: inline-flex; }
+  body:not(.native):not(.in-pip) #fbtns button.fweb { display: inline-flex; }
+  @media (max-width: 370px) { #fmeta { display: none; } }
+
+  /* 双击在线微调译文 */
+  .line .zh[contenteditable="true"] {
+    outline: none; background: rgba(255,255,255,.14); color: #fff; border-radius: .24em;
+    padding: .05em .28em; margin-left: -.28em; margin-right: -.28em;
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,.38); cursor: text;
+    user-select: text; -webkit-user-select: text;
+  }
+
+  @media (prefers-reduced-motion: reduce) { #lyrics.enter, .line .zh.fresh, .gap.open .breathe { animation: none; } }
+</style>
+</head>
+<body class="album">
+  <canvas id="bg" width="64" height="40"></canvas>
+  <div id="scrim"></div>
+  <div id="grain"></div>
+  <div id="pipNote">歌词正在置顶小窗中显示</div>
+  <div id="nativeBar">
+    <button data-ncmd="lock" title="锁定窗口并允许鼠标穿透（从右上角菜单栏 ♪ 解锁）">锁定穿透</button>
+    <button data-ncmd="transparent" title="切换流体封面背景 / 透明桌面毛玻璃">透底毛玻璃</button>
+    <button data-ncmd="mode:float" title="切到单行大字极简悬浮模式">单行悬浮</button>
+    <button data-ncmd="mode" title="切换多行纯歌词 / 完整专辑视图">切换样式</button>
+    <button data-ncmd="settings" title="打开歌词设置">设置</button>
+    <button data-ncmd="hide" title="隐藏到右上角菜单栏 ♪">隐藏</button>
+  </div>
+  <div id="floatHud">
+    <div id="fmeta"></div>
+    <div id="fbtns">
+      <button data-fcmd="native-lock" class="fnative" title="锁定位置并允许鼠标穿透（从右上角菜单栏 ♪ 解锁）">穿透</button>
+      <button data-fcmd="native-trans" class="fnative" title="切换流体封面底 / 透明桌面毛玻璃">透底</button>
+      <button data-fcmd="native-pip" class="fnative" title="切到多行纯歌词视图">多行</button>
+      <button data-fcmd="pip-rows" id="fpipRows" class="fpip" title="切换单行大字 / 多行歌词">多行</button>
+      <button data-fcmd="web-lyrics" class="fweb" title="返回多行歌词模式 (M)">歌词</button>
+      <button data-fcmd="web-album" class="fweb" title="返回专辑封面模式">专辑</button>
+      <button data-fcmd="web-pop" id="fwebPop" class="fweb" title="弹出独立置顶悬浮小窗">置顶窗</button>
+      <button data-fcmd="settings" class="fnative fweb" title="打开歌词设置">设置</button>
+      <button data-fcmd="close" class="fnative fpip" title="隐藏小窗">×</button>
+    </div>
+  </div>
+  <div id="floatBar"><div id="ffill"></div></div>
+
+  <aside id="player">
+    <div id="cover"></div>
+    <div id="pmeta"><div id="ptitle"></div><div id="partist"></div></div>
+    <div id="ptrack" class="bar"><div id="pfill"></div></div>
+    <div id="ptime"><span id="pcur">0:00</span><span id="pdur">-0:00</span></div>
+    <div class="pacts">
+      <button id="mode2">歌词模式</button>
+      <button id="floatBtn2">悬浮模式</button>
+      <button id="fs2">全屏</button>
+      <button id="settingsBtn2">设置</button>
+    </div>
+  </aside>
+
+  <main id="main">
+    <div id="viewport">
+      <div id="lyrics"></div>
+      <div id="status" class="hidden"></div>
+    </div>
+  </main>
+
+  <div id="bottom">
+    <div id="track" class="bar"><div id="fill"></div></div>
+    <div id="nowplaying">
+      <div id="titles"><div id="title"></div><div id="artist"></div></div>
+      <div id="times"><span id="cur">--:--</span> / <span id="dur">--:--</span></div>
+    </div>
+    <div id="tools">
+      <button id="mode">专辑模式</button>
+      <button id="floatBtn">悬浮模式</button>
+      <button id="fs">全屏</button>
+      <button id="settingsBtn">设置</button>
+    </div>
+  </div>
+
+  <div id="pill"><span class="spinner"></span><span class="txt"></span></div>
+
+  <div id="settings" class="hidden">
+    <div id="settingsBox" role="dialog" aria-label="设置">
+      <h3>设置</h3>
+      <div class="srow"><label>视图模式</label><div class="seg" id="segMode"><button data-v="album">专辑</button><button data-v="lyrics">歌词</button><button data-v="float">悬浮单行</button></div></div>
+      <div class="srow multi-only"><label>行距</label><div class="seg" id="segGap"><button data-v="compact">紧凑</button><button data-v="normal">标准</button><button data-v="loose">宽松</button></div></div>
+      <div class="srow multi-only"><label>一屏行数</label><div class="seg" id="segRows"><button data-v="1">3</button><button data-v="2">5</button><button data-v="3">7</button><button data-v="4">9</button><button data-v="5">11</button></div></div>
+      <div class="srow"><label>字号</label><div class="seg"><button id="smaller">A−</button><button id="resetZoom">自动</button><button id="bigger">A+</button></div></div>
+      <div class="srow"><label>非当前行模糊</label><div class="seg" id="segBlur"><button data-v="off">关</button><button data-v="soft">轻</button><button data-v="normal">标准</button><button data-v="strong">强</button></div></div>
+      <div class="srow"><label>滚动动效</label><div class="seg" id="segMotion"><button data-v="full">弹性</button><button data-v="calm">平缓</button><button data-v="off">关</button></div></div>
+      <div class="srow"><label>时间校准</label><div class="seg"><button id="syncLater">慢 0.1s</button><button id="syncReset">默认</button><button id="syncEarlier">快 0.1s</button></div></div>
+      <div class="acts">
+        <button id="nativeFloat" style="display:none">Mac 原生置顶小窗</button>
+        <button id="pip">浏览器置顶小窗</button>
+        <button id="refresh">重新查找歌词</button>
+        <a id="dl" class="btn" href="/lrc" download>导出 LRC</a>
+      </div>
+      <div class="foot">
+        <span class="hint">Esc 关闭 · 单击歌词跳转 · 双击中文改译文 · [ / ] 微调同步</span>
+        <button id="closeSettings">完成</button>
+      </div>
+    </div>
+  </div>
+
+<script>
+"use strict";
+const qs = new URLSearchParams(location.search);
+const isNative = qs.get("native") === "1";
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const easeOut = (x) => 1 - Math.pow(1 - x, 3);
+
+let pipWindow = null, movedNodes = [], hasNativeSupport = isNative;
+const $ = (id) => document.getElementById(id) || (pipWindow ? pipWindow.document.getElementById(id) : null);
+const setTxt = (id, v) => { const el = $(id); if (el && el.textContent !== v) el.textContent = v; };
+const docs = () => (pipWindow ? [document, pipWindow.document] : [document]);
+const hostWin = () => pipWindow || window;
+const activeBody = () => (pipWindow ? pipWindow.document.body : document.body);
+const isFloatMode = () => activeBody().classList.contains("float");
+const postNative = (cmd) => {
+  if (!isNative) return;
+  try { window.webkit.messageHandlers.amNative.postMessage(cmd); } catch (e) {}
+};
+
+/* 偏好与弹簧参数（对齐 Apple Music 约 0.85s~1.1s 的从容阻尼滑行，不急促弹跳） */
+const GAPS = { compact: .3, normal: .55, loose: .85 };
+const BLURS = { off: 0, soft: .58, normal: 1, strong: 1.55 };
+const MOTIONS = {
+  full: { response: .82, damping: .93, stagger: 48 },
+  calm: { response: 1.15, damping: 1, stagger: 30 },
+  off:  { response: 0, damping: 1, stagger: 0 }
+};
+const prefs = { gap: "normal", ctx: 3, blur: "normal", motion: "full", scale: 1, offset: 0 };
+try {
+  const saved = JSON.parse(localStorage.getItem("amlyrics.prefs") || "{}");
+  if (GAPS[saved.gap]) prefs.gap = saved.gap;
+  if (saved.ctx >= 1 && saved.ctx <= 5) prefs.ctx = saved.ctx | 0;
+  if (BLURS[saved.blur] !== undefined) prefs.blur = saved.blur;
+  if (MOTIONS[saved.motion]) prefs.motion = saved.motion;
+  if (saved.scale > .3 && saved.scale < 3) prefs.scale = +saved.scale;
+  if (saved.offset >= -3 && saved.offset <= 3) prefs.offset = +saved.offset;
+  const oldGap = localStorage.getItem("amlyrics.gap"); if (!saved.gap && GAPS[oldGap]) prefs.gap = oldGap;
+  const oldCtx = Number(localStorage.getItem("amlyrics.ctx")); if (!saved.ctx && oldCtx >= 1 && oldCtx <= 5) prefs.ctx = oldCtx;
+} catch (e) {}
+if (qs.get("offset") !== null && !isNaN(+qs.get("offset"))) prefs.offset = clamp(+qs.get("offset"), -3, 3);
+if ((qs.get("nofx") === "1" || (window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches)) && !localStorage.getItem("amlyrics.prefs")) prefs.motion = "off";
+const savePrefs = () => { try { localStorage.setItem("amlyrics.prefs", JSON.stringify(prefs)); } catch (e) {} };
+
+/* 本地插值时钟（默认扣除 0.12s macOS CoreAudio 输出延迟，并支持 [ / ] 实时微调） */
+const AUDIO_LAG = .12;
+let basePos = 0, baseAt = performance.now(), playing = false, duration = 0, lastStatus = "idle", trackIdentity = "";
+let seekGen = 0, seekingUntil = 0, seekPin = null, zhSeekTimer = null;
+let toastText = "", toastUntil = 0, toastTimer = null;
+const currentPos = () => basePos + (playing ? (performance.now() - baseAt) / 1000 : 0);
+function lyricPos() {
+  const raw = currentPos() - AUDIO_LAG + prefs.offset;
+  if (!seekPin) return raw;
+  if (raw >= seekPin.t) { seekPin = null; return raw; }
+  if (playing && performance.now() > seekPin.until) { seekPin = null; return raw; }
+  return seekPin.t;
+}
+function syncClock(pos, isPlaying) {
+  const local = currentPos(), drift = pos - local;
+  basePos = (!isPlaying || !playing || Math.abs(drift) > .18) ? pos : local + drift * .5;
+  baseAt = performance.now();
+  playing = isPlaying;
+}
+
+/* 歌词分词（NFC 归一化 + 行尾标点禁则绑定，避免浊点拆散与标点孤立换行） */
+const GAP_MIN = 4.5;
+let items = [], active = -1, songKey = "", lastRev = -1, fitFont = 0;
+let browsing = false, browseScroll = 0, browseIdx = 0, wheelAcc = 0, floatFocus = -1, browseTimer = null, physicsSettled = true;
+
+const TOKEN_RE = /[A-Za-z0-9\u00C0-\u024F]+(?:['’\-][A-Za-z0-9\u00C0-\u024F]+)*[,.!?…)]*|\s+|.[\u0300-\u036F\u3099\u309A\uFE00-\uFE0F、。，．・！？!?,.…」』）)】〜～]*/gsu;
+const SMALL_RE = /^[ぁぃぅぇぉゃゅょゎっァィゥェォャュョヮッヵヶ]/;
+const PUNCT_RE = /^[、。，．・！？!?,.…「」『』（）()\-~〜～♪☆★"“”'’:：;；\/]/;
+const KANJI_RE = /^[\u3400-\u4dbf\u4e00-\u9fff々〆]/;
+
+const unitWeight = (t) => /^[A-Za-z0-9\u00C0-\u024F]/.test(t) ? Math.max(1, t.length * .42)
+  : SMALL_RE.test(t) ? .38 : t[0] === "ー" ? .7 : PUNCT_RE.test(t) ? .25 : KANJI_RE.test(t) ? 1.48 : 1;
+
+function buildItems(lines) {
+  const src = lines.map((l, i) => ({ t: +l.t || 0, ja: String(l.ja || "").normalize("NFC").trim(), zh: String(l.zh || "").normalize("NFC").trim(), i }));
+  const sung = src.filter((l) => l.ja), out = [];
+  if (!sung.length) return out;
+  if (sung[0].t >= GAP_MIN) out.push({ gap: true, t: 0, end: sung[0].t });
+
+  for (let k = 0; k < sung.length; k++) {
+    const w = sung[k], next = sung[k + 1], nextT = next ? next.t : Math.max(w.t + 6, duration || 0);
+    let marker = null;
+    for (let j = w.i + 1; j < src.length && src[j].t < nextT; j++) if (!src[j].ja) { marker = src[j].t; break; }
+    const units = [];
+    let total = 0;
+    for (const tok of (w.ja.match(TOKEN_RE) || [w.ja])) {
+      if (/^\s+$/.test(tok)) { units.push({ space: true }); continue; }
+      const wt = unitWeight(tok);
+      units.push({ text: tok, s: total, w: wt, f: -1 });
+      total += wt;
+    }
+    const span = Math.max(.4, nextT - w.t);
+    const maxSing = clamp(1.2 + total * .38, 2.6, 10);
+    const hasAutoGap = marker == null && next && (span - maxSing >= GAP_MIN);
+    const fillDur = marker != null ? Math.max(.4, marker - w.t) : hasAutoGap ? maxSing : Math.max(.4, span - .1);
+    out.push({ gap: false, t: w.t, fillEnd: w.t + fillDur, ja: w.ja, zh: w.zh, src: w.i, units, total });
+    if (next) {
+      const gapStart = marker != null ? marker : w.t + fillDur + .4;
+      if (nextT - gapStart >= GAP_MIN) out.push({ gap: true, t: gapStart, end: nextT });
+    }
+  }
+  let ord = 0;
+  for (const it of out) it.ord = it.gap ? ord - .5 : ord++;
+  return out;
+}
+
+function makeDom(list) {
+  const box = $("lyrics"), frag = document.createDocumentFragment();
+  for (let idx = 0; idx < list.length; idx++) {
+    const it = list[idx];
+    const row = document.createElement("div");
+    row.className = it.gap ? "line gap vis" : "line vis";
+    if (it.gap) {
+      row.innerHTML = '<div class="dots"><div class="breathe"><i></i><i></i><i></i></div></div>';
+      it.dots = Array.from(row.querySelectorAll("i"));
+    } else {
+      row.dataset.idx = String(idx);
+      const ja = document.createElement("div"); ja.className = "ja"; ja.lang = "ja";
+      for (const u of it.units) {
+        if (u.space) { ja.appendChild(document.createTextNode(" ")); continue; }
+        const sp = document.createElement("span"); sp.className = "w"; sp.textContent = u.text;
+        u.el = sp; ja.appendChild(sp);
+      }
+      const zh = document.createElement("div"); zh.className = "zh"; zh.lang = "zh-CN"; zh.textContent = it.zh;
+      zh.dataset.src = String(it.src); zh.title = "双击可在线微调这句译文";
+      row.appendChild(ja); row.appendChild(zh); it.zhEl = zh;
+    }
+    it.el = row;
+    it.y = it.v = it.ty = it.delayUntil = it.sv = it.a = it.ta = it.blur = it.tblur = it.h = it.top = 0;
+    it.s = it.ts = it.o = it.to = it.fscale = 1; it.vis = true; it.open = false;
+    frag.appendChild(row);
+  }
+  box.innerHTML = ""; box.appendChild(frag);
+  box.classList.remove("enter"); void box.offsetWidth; box.classList.add("enter");
+}
+
+/* 字号自适应（多行模式按行数折行收敛；单行悬浮模式按 75 分位大字铺满 + 超长句单句自适应缩放防裁切） */
+const setVar = (k, v) => { for (const d of docs()) d.documentElement.style.setProperty(k, v); };
+const fontPx = () => (fitFont || 48) * prefs.scale;
+function measure() {
+  const vp = $("viewport"), H = vp ? vp.clientHeight : 0, fl = isFloatMode() && H > 0;
+  const baseFs = fontPx(), maxH = H * .9;
+  for (const it of items) {
+    if (it._lfs) { it.el.style.fontSize = ""; it._lfs = ""; }
+    let h = it.el.offsetHeight;
+    if (fl && !it.gap && h > maxH) {
+      let lf = Math.max(12, baseFs * Math.sqrt(maxH / h) * .96);
+      it._lfs = lf.toFixed(1) + "px"; it.el.style.fontSize = it._lfs;
+      h = it.el.offsetHeight;
+      if (h > maxH) {
+        lf = Math.max(11, lf * (maxH / h) * .97);
+        it._lfs = lf.toFixed(1) + "px"; it.el.style.fontSize = it._lfs;
+        h = it.el.offsetHeight;
+      }
+    }
+    it.h = h;
+    it.fscale = (!fl || it.gap || h <= maxH) ? 1 : clamp(maxH / Math.max(1, h), .25, 1);
+  }
+}
+
+function fit() {
+  const vp = $("viewport");
+  if (!vp || !items.length) return;
+  const H = vp.clientHeight, W = vp.clientWidth;
+  if (H <= 0 || W <= 0) return;
+  const words = items.filter((it) => !it.gap);
+  if (!words.length) return;
+  for (const it of words) if (it._lfs) { it.el.style.fontSize = ""; it._lfs = ""; }
+
+  if (isFloatMode()) {
+    const bi = activeBody().classList.contains("bilingual");
+    const maxF = clamp(Math.min(H * (bi ? .45 : .66), W * .095), 14, 92);
+    let f = maxF;
+    for (let n = 0; n < 2; n++) {
+      setVar("--fs", f.toFixed(1) + "px");
+      const hs = words.map((it) => it.el.offsetHeight).sort((a, b) => a - b);
+      const h75 = hs[Math.floor((hs.length - 1) * .75)] || (f * 2);
+      const targetH = H * .84;
+      if (h75 <= targetH && n === 0) break;
+      const nf = clamp(f * targetH / Math.max(1, h75), 14, maxF);
+      const done = Math.abs(nf - f) < .5;
+      f = nf;
+      if (done) break;
+    }
+    fitFont = f;
+    setVar("--fs", fontPx().toFixed(1) + "px");
+    measure();
+    return;
+  }
+
+  const rows = prefs.ctx * 2 + 1;
+  const maxF = clamp(W * .082, 18, 112);
+  let f = clamp(fitFont || H / (rows * 1.9), 14, maxF);
+  for (let n = 0; n < 2; n++) {
+    setVar("--fs", f.toFixed(1) + "px");
+    let sum = 0;
+    for (const it of words) sum += it.el.offsetHeight;
+    const nf = clamp(f * (H * .88 / rows) / (sum / words.length || f * 2), 14, maxF);
+    const done = Math.abs(nf - f) < .5;
+    f = nf;
+    if (done) break;
+  }
+  fitFont = f;
+  setVar("--fs", fontPx().toFixed(1) + "px");
+  measure();
+}
+
+/* Apple Music 光学景深与波浪弹簧布局 */
+const anchorRatio = () => (document.body.classList.contains("pip") || pipWindow) ? .5 : (document.body.classList.contains("album") ? .37 : .43);
+
+function blurFor(d) {
+  const k = browsing ? 0 : (BLURS[prefs.blur] || 0);
+  return (!k || d <= 0) ? 0 : Math.pow(Math.min(d, 4.5), 1.16) * clamp(fontPx() * .0195, .48, 2.3) * k;
+}
+
+function opacityFor(d, past) {
+  if (browsing || d <= 0) return 1;
+  const base = d === 1 ? .86 : d === 2 ? .65 : d === 3 ? .45 : clamp(.32 - (d - 4) * .08, .14, .32);
+  return clamp(base * (past ? .82 : 1), .12, 1);
+}
+
+function clampBrowseScroll(s, H, totalH, lastH) {
+  const maxS = H * .46;
+  const minS = H * .46 - Math.max(0, totalH - lastH * .5);
+  return clamp(s, Math.min(minS, maxS), maxS);
+}
+
+function relayout(stagger) {
+  const vp = $("viewport");
+  if (!vp || !items.length) return;
+  const H = vp.clientHeight;
+
+  if (isFloatMode()) {
+    const focus = clamp(browsing ? browseIdx : (active >= 0 ? active : 0), 0, items.length - 1);
+    const dir = (floatFocus >= 0 && focus < floatFocus) ? -1 : 1;
+    const changedFocus = focus !== floatFocus;
+    floatFocus = focus;
+    const blurAmt = (BLURS[prefs.blur] || 0) * 4.5;
+    const slideIn = Math.min(26, H * .24), slideOut = Math.min(22, H * .20);
+    const animated = MOTIONS[prefs.motion].response > 0;
+
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i], isFocus = i === focus, isAct = i === active;
+      it.open = it.gap && isFocus;
+      const h = (it.gap && !it.open) ? 0 : it.h;
+      const centerY = (H - h) / 2;
+      const fs = it.fscale || 1;
+      it.delayUntil = 0;
+
+      if (isFocus) {
+        if (animated && changedFocus && (!it.vis || it.o < .04)) {
+          it.y = centerY + dir * slideIn; it.v = 0;
+          it.s = fs * .94; it.sv = 0;
+          it.blur = blurAmt;
+          it.o = .01;
+        }
+        it.ty = centerY;
+        it.ts = fs;
+        it.tblur = 0;
+        it.to = (isAct || browsing || it.gap) ? 1 : .74;
+        it.ta = (!browsing && isAct && !it.gap) ? 1 : (browsing && !it.gap ? .82 : 0);
+      } else if (animated && it.o > .015) {
+        it.ty = centerY - dir * slideOut;
+        it.ts = fs * .94;
+        it.tblur = blurAmt;
+        it.to = 0;
+        it.ta = 0;
+      } else {
+        it.ty = it.y = centerY; it.v = 0;
+        it.ts = it.s = fs * .94; it.sv = 0;
+        it.tblur = it.blur = 0;
+        it.to = it.o = 0;
+        it.ta = it.a = 0;
+      }
+      it.el.classList.toggle("active", isAct && isFocus && !it.gap);
+      it.el.classList.toggle("open", it.open);
+      if (!it.open) it.el.classList.remove("ending");
+    }
+    physicsSettled = false; wakeLoop();
+    return;
+  }
+
+  const focus = active >= 0 ? active : 0;
+  let acc = 0, lastH = 0;
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    it.open = it.gap && i === active;
+    it.top = acc;
+    const h = (it.gap && !it.open) ? 0 : it.h;
+    acc += h;
+    if (h > 0) lastH = h;
+  }
+  const f = items[focus], fh = (f.gap && !f.open) ? 0 : f.h;
+  const autoScroll = H * anchorRatio() - (f.top + fh / 2);
+  if (browsing) browseScroll = clampBrowseScroll(browseScroll, H, acc, lastH);
+  const scroll = browsing ? browseScroll : autoScroll;
+  const now = performance.now(), step = MOTIONS[prefs.motion].stagger, focusOrd = f.ord;
+
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i], isAct = i === active;
+    it.ty = scroll + it.top;
+    if (browsing) it.delayUntil = 0;
+    else if (stagger && step) it.delayUntil = now + clamp(i - focus, 0, 7) * step;
+    const d = Math.ceil(Math.abs(it.ord - focusOrd) - .01);
+    it.ta = isAct && !it.gap ? 1 : 0;
+    it.ts = it.gap || isAct || browsing ? 1 : .935;
+    it.tblur = it.gap || isAct ? 0 : blurFor(d);
+    it.to = it.gap ? 1 : opacityFor(d, it.ord < focusOrd);
+    it.el.classList.toggle("active", isAct && !it.gap);
+    it.el.classList.toggle("open", it.open);
+    if (!it.open) it.el.classList.remove("ending");
+  }
+  physicsSettled = false; wakeLoop();
+}
+
+function snapAll() {
+  const vp = $("viewport"), H = vp ? vp.clientHeight : 800;
+  for (const it of items) {
+    it.y = it.ty; it.v = it.sv = it.delayUntil = 0; it.s = it.ts; it.a = it.ta; it.blur = it.tblur; it.o = it.to;
+    const off = (it.o <= .004 && it.to === 0) || it.y + it.h < -H * .35 || it.y > H * 1.35;
+    it.vis = !off; it.el.style.visibility = off ? "hidden" : ""; it.el.classList.toggle("vis", !off);
+    // 无论屏内屏外首帧统一写入完整 transform，防止后续滚入视口时残留在 0px 造成重叠
+    paint(it, true);
+  }
+  physicsSettled = true;
+}
+
+function setActive(idx) {
+  const prev = active; active = idx;
+  const it = items[idx];
+  if (it && !it.gap) for (const u of it.units) if (u.el) { u.f = -1; u.el.style.setProperty("--f", "0"); u.el.style.setProperty("--l", "0"); }
+  relayout(idx > prev && idx - prev <= 3 && !browsing);
+}
+
+function springStep(x, v, target, dt, k, c) {
+  for (let rem = dt; rem > 1e-6;) {
+    const h = Math.min(rem, 1 / 240);
+    v += (k * (target - x) - c * v) * h; x += v * h; rem -= h;
+  }
+  return [x, v];
+}
+
+function paint(it, force) {
+  const el = it.el;
+  const tf = "translate3d(0," + it.y.toFixed(2) + "px,0) scale(" + it.s.toFixed(4) + ")";
+  if (force || tf !== it._tf) { el.style.transform = tf; it._tf = tf; }
+  const bl = it.blur > .06 ? "blur(" + it.blur.toFixed(2) + "px)" : "none";
+  if (force || bl !== it._bl) { el.style.filter = bl; it._bl = bl; }
+  const a = it.a.toFixed(3); if (force || a !== it._a) { el.style.setProperty("--a", a); it._a = a; }
+  const o = it.o.toFixed(3); if (force || o !== it._o) { el.style.opacity = o; it._o = o; }
+}
+
+let lastFrame = performance.now();
+function physics(now) {
+  if (physicsSettled || !items.length) { lastFrame = now; return; }
+  const dt = Math.min(.05, Math.max(0, (now - lastFrame) / 1000)); lastFrame = now;
+  const vp = $("viewport"), H = vp ? vp.clientHeight : 800;
+  const m = MOTIONS[prefs.motion], instant = !m.response;
+  // 手动滚轮/触控板浏览时切到高响应过阻尼跟手弹簧，停止浏览后再用 Apple Music 柔顺阻尼回弹
+  const k = browsing ? 860 : (instant ? 0 : Math.pow(2 * Math.PI / m.response, 2));
+  const c = browsing ? 59 : (instant ? 0 : 4 * Math.PI * m.damping / m.response);
+  const ea = 1 - Math.exp(-dt / .32), eb = 1 - Math.exp(-dt / (browsing ? .16 : .38));
+  let moving = false;
+
+  for (const it of items) {
+    let moved = false;
+    if (instant && !browsing) {
+      if (it.y !== it.ty) { it.y = it.ty; it.v = 0; moved = true; }
+    } else if (now < it.delayUntil) {
+      if (Math.abs(it.ty - it.y) > .05) moving = true;
+    } else if (Math.abs(it.ty - it.y) > .05 || Math.abs(it.v) > .05) {
+      [it.y, it.v] = springStep(it.y, it.v, it.ty, dt, k, c);
+      if (Math.abs(it.ty - it.y) < .05 && Math.abs(it.v) < .05) { it.y = it.ty; it.v = 0; } else moving = true;
+      moved = true;
+    }
+    if (Math.abs(it.ts - it.s) > .0005 || Math.abs(it.sv) > .0005) {
+      if (instant) { it.s = it.ts; it.sv = 0; } else [it.s, it.sv] = springStep(it.s, it.sv, it.ts, dt, 65, 16);
+      if (Math.abs(it.ts - it.s) < .0005 && Math.abs(it.sv) < .0005) { it.s = it.ts; it.sv = 0; } else moving = true;
+      moved = true;
+    }
+    if (it.a !== it.ta) { it.a += (it.ta - it.a) * ea; if (Math.abs(it.ta - it.a) < .003) it.a = it.ta; else moving = true; moved = true; }
+    if (it.blur !== it.tblur) { it.blur += (it.tblur - it.blur) * eb; if (Math.abs(it.tblur - it.blur) < .02) it.blur = it.tblur; else moving = true; moved = true; }
+    if (it.o !== it.to) { it.o += (it.to - it.o) * eb; if (Math.abs(it.to - it.o) < .004) it.o = it.to; else moving = true; moved = true; }
+
+    const off = (it.o <= .004 && it.to === 0) || ((it.y + it.h < -H * .35 || it.y > H * 1.35) && (it.ty + it.h < -H * .35 || it.ty > H * 1.35));
+    if (off === it.vis) {
+      it.vis = !off;
+      it.el.style.visibility = off ? "hidden" : "";
+      it.el.classList.toggle("vis", !off);
+      paint(it, true);
+      continue;
+    }
+    if (moved && it.vis) paint(it);
+  }
+  physicsSettled = !moving;
+}
+
+function paintActive(pos) {
+  const it = items[active];
+  if (!it) return;
+  if (it.gap) {
+    const p = clamp((pos - it.t) / Math.max(.5, it.end - it.t), 0, 1);
+    it.dots.forEach((d, i) => {
+      const v = (.28 + .72 * easeOut(clamp(p * 3.15 - i, 0, 1))).toFixed(3);
+      if (d._v !== v) { d.style.setProperty("--d", v); d._v = v; }
+    });
+    it.el.classList.toggle("ending", it.end - pos < .55);
+    return;
+  }
+  const target = clamp((pos - it.t) / Math.max(.3, it.fillEnd - it.t), 0, 1) * it.total;
+  for (const u of it.units) {
+    if (!u.el) continue;
+    const f = clamp((target - u.s) / u.w, 0, 1);
+    if (Math.abs(f - u.f) > .005 || (f === 1 && u.f !== 1) || (f === 0 && u.f !== 0)) {
+      u.f = f;
+      u.el.style.setProperty("--f", f.toFixed(3));
+      u.el.style.setProperty("--l", easeOut(f).toFixed(3));
+    }
+  }
+}
+
+function indexAt(pos) {
+  let idx = -1;
+  for (let i = 0; i < items.length && items[i].t <= pos; i++) idx = i;
+  return idx;
+}
+
+/* 流体背景（播放时 15fps，暂停/稳定后 0fps） */
+const BG = {
+  layers: [], last: 0, t0: performance.now(), url: null, dirty: true,
+  settled() { return !this.dirty && this.layers.every((l) => Math.abs(l.ta - l.a) < .008); },
+  resize() {
+    const cv = $("bg"); if (!cv) return;
+    cv.width = 64; cv.height = Math.max(24, Math.round(64 * (hostWin().innerHeight || 800) / (hostWin().innerWidth || 1280)));
+    this.dirty = true; wakeLoop();
+  },
+  setArt(url) {
+    if (url === this.url) return;
+    this.url = url;
+    if (!url) { this.push(null); return; }
+    const img = new Image();
+    img.onload = () => {
+      if (this.url !== url) return;
+      const c = document.createElement("canvas"); c.width = c.height = 96;
+      c.getContext("2d").drawImage(img, 0, 0, 96, 96);
+      this.push(c);
+      try {
+        const s = document.createElement("canvas"); s.width = s.height = 10;
+        const x = s.getContext("2d"); x.drawImage(c, 0, 0, 10, 10);
+        const d = x.getImageData(0, 0, 10, 10).data;
+        let L = 0;
+        for (let i = 0; i < d.length; i += 4) L += (.2126 * d[i] + .7152 * d[i + 1] + .0722 * d[i + 2]) / 255;
+        setVar("--bg-bright", clamp(1.04 - (L / (d.length / 4)) * .72, .52, .94).toFixed(2));
+      } catch (e) {}
+    };
+    img.src = url;
+  },
+  push(src) {
+    for (const l of this.layers) l.ta = 0;
+    this.layers.push({ src, a: this.layers.length ? 0 : 1, ta: 1 });
+    if (!src) setVar("--bg-bright", ".88");
+    this.dirty = true; wakeLoop();
+  },
+  draw(now) {
+    const fading = !this.settled(), anim = playing && prefs.motion !== "off";
+    if (!fading && !anim) return;
+    if (!this.dirty && now - this.last < (fading ? 33 : 66)) return;
+    const dt = this.last ? Math.min(.12, (now - this.last) / 1000) : .033;
+    this.last = now; this.dirty = false;
+    const cv = $("bg"); if (!cv) return;
+    const ctx = cv.getContext("2d"), W = cv.width, H = cv.height, base = Math.max(W, H);
+    const t = prefs.motion === "off" ? 0 : (now - this.t0) / 1000;
+
+    for (const l of this.layers) l.a = Math.abs(l.ta - l.a) < .008 ? l.ta : l.a + (l.ta - l.a) * (1 - Math.exp(-dt / .45));
+    this.layers = this.layers.filter((l, i) => l.ta > 0 || l.a > .01 || i === this.layers.length - 1);
+
+    ctx.globalAlpha = 1; ctx.fillStyle = "#191a21"; ctx.fillRect(0, 0, W, H);
+    const specs = [[1.9,.5,.5,.04,.04,.9,.016,1],[1.25,.22,.28,.14,.1,2.2,-.026,.9],[1.05,.8,.74,.1,.14,4.1,.032,.85],[.85,.72,.18,.16,.08,5.3,-.042,.75]];
+    const blobs = [["#3a3f6e",.25,.3],["#6b3b5e",.75,.35],["#24525c",.5,.8],["#4b3a73",.2,.85]];
+    for (const l of this.layers) {
+      if (l.a <= .01) continue;
+      if (l.src) {
+        specs.forEach((p, i) => {
+          ctx.save(); ctx.globalAlpha = p[7] * l.a;
+          ctx.translate((p[1] + p[3] * Math.sin(t * .05 + i * 1.7)) * W, (p[2] + p[4] * Math.cos(t * .04 + i * 2.3)) * H);
+          ctx.rotate(p[5] + t * p[6]);
+          const sz = base * p[0]; ctx.drawImage(l.src, -sz / 2, -sz / 2, sz, sz); ctx.restore();
+        });
+      } else {
+        blobs.forEach(([col, x, y], i) => {
+          const cx = (x + .12 * Math.sin(t * .05 + i * 1.9)) * W, cy = (y + .12 * Math.cos(t * .045 + i)) * H;
+          const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, base * .62);
+          g.addColorStop(0, col); g.addColorStop(1, "rgba(0,0,0,0)");
+          ctx.globalAlpha = l.a; ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+        });
+      }
+    }
+  }
+};
+
+/* 按需休眠的主循环 */
+let lastSec = -1, loopGen = 0, loopRunning = false;
+function frame() {
+  const now = performance.now(), pos = currentPos(), lpos = lyricPos();
+  if (items.length) {
+    const idx = indexAt(lpos);
+    if (idx !== active) setActive(idx);
+    paintActive(lpos);
+  }
+  physics(now); BG.draw(now);
+
+  const sc = "scaleX(" + (duration > 0 ? clamp(pos / duration, 0, 1) : 0).toFixed(4) + ")";
+  for (const id of ["fill", "pfill", "ffill"]) { const el = $(id); if (el && el._sc !== sc) { el.style.transform = sc; el._sc = sc; } }
+  const sec = Math.floor(pos);
+  if (sec !== lastSec) {
+    lastSec = sec;
+    setTxt("cur", duration > 0 ? fmt(pos) : "--:--");
+    setTxt("pcur", fmt(duration > 0 ? pos : 0));
+    setTxt("pdur", "-" + fmt(Math.max(0, duration - pos)));
+  }
+}
+
+function wakeLoop() {
+  if (loopRunning || (document.hidden && !pipWindow)) return;
+  loopRunning = true; lastFrame = performance.now();
+  const g = loopGen;
+  const step = () => {
+    if (g !== loopGen) { loopRunning = false; return; }
+    try { frame(); } catch (e) { console.error(e); }
+    if (!(document.hidden && !pipWindow) && (playing || !physicsSettled || !BG.settled())) hostWin().requestAnimationFrame(step);
+    else loopRunning = false;
+  };
+  hostWin().requestAnimationFrame(step);
+}
+const restartLoop = () => { loopGen++; loopRunning = false; wakeLoop(); };
+
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) {
+    if (items.length) { active = indexAt(lyricPos()); relayout(false); snapAll(); }
+    BG.dirty = true; wakeLoop();
+  }
+});
+
+/* 状态同步（SSE 实时推送为主，轮询仅在 SSE 断开时自动兜底） */
+function applyState(s) {
+  if (s.native) {
+    hasNativeSupport = true;
+    if ($("nativeFloat") && !isNative) $("nativeFloat").style.display = "";
+    if ($("fwebPop")) $("fwebPop").style.display = "";
+  }
+  duration = (s.track && s.track.duration) || 0;
+  lastStatus = s.status || "idle";
+  const wasPlaying = playing;
+  const tid = s.track ? (s.track.name || "") + "|" + (s.track.artist || "") : "";
+  if (tid !== trackIdentity) {
+    trackIdentity = tid;
+    seekPin = null; seekingUntil = 0; clearTimeout(zhSeekTimer);
+  }
+  if (performance.now() >= seekingUntil) {
+    if (seekPin && Math.abs((s.position || 0) - currentPos()) > .35) seekPin = null;
+    syncClock(s.position || 0, !!s.playing);
+  }
+  document.body.classList.toggle("paused", !!s.track && !s.playing);
+  const isBi = !!(s.translating || (s.translator && s.translator !== "不翻译" && s.status !== "no_translator"));
+  for (const d of docs()) d.body.classList.toggle("bilingual", isBi);
+
+  BG.setArt(s.art || null);
+  const cover = $("cover");
+  if (cover && (cover.dataset.art || "") !== (s.art || "")) {
+    cover.dataset.art = s.art || "";
+    cover.style.backgroundImage = s.art ? "url('" + s.art + "')" : "";
+  }
+
+  const name = s.track ? (s.track.name || "") : "";
+  const sub = s.track ? [s.track.artist, s.track.album].filter(Boolean).join(" — ") : "";
+  const fmeta = name ? (s.track && s.track.artist ? name + " · " + s.track.artist : name) : "中日歌词";
+  setTxt("title", name); setTxt("ptitle", name);
+  setTxt("artist", sub); setTxt("partist", sub);
+  setTxt("fmeta", fmeta);
+  setTxt("dur", duration ? fmt(duration) : "--:--");
+  document.title = name ? name + " · 歌词" : "中日歌词";
+
+  let hasWords = items.length > 0;
+  if (!s.unchanged) {
+    const incoming = s.lines || [];
+    hasWords = incoming.some((l) => String(l.ja || "").trim());
+    const key = s.track ? [s.track.name, s.track.artist, incoming.length, incoming[0] && incoming[0].ja].join("|") : "";
+    if (hasWords && key !== songKey) {
+      songKey = key; lastRev = s.rev; items = buildItems(incoming);
+      active = -2; floatFocus = -1; browsing = false; wheelAcc = 0; clearTimeout(browseTimer);
+      makeDom(items); fit();
+      active = indexAt(lyricPos()); relayout(false); snapAll();
+    } else if (hasWords && s.rev !== lastRev) {
+      lastRev = s.rev;
+      let changed = false;
+      for (const it of items) {
+        if (it.gap) continue;
+        const zh = String((incoming[it.src] && incoming[it.src].zh) || "").normalize("NFC").trim();
+        if (zh !== it.zh) {
+          const wasEmpty = !it.zh;
+          it.zh = zh; it.zhEl.textContent = zh;
+          if (wasEmpty && zh) { it.zhEl.classList.remove("fresh"); void it.zhEl.offsetWidth; it.zhEl.classList.add("fresh"); }
+          changed = true;
+        }
+      }
+      if (changed) { if (isFloatMode()) fit(); else measure(); relayout(false); }
+    } else if (!hasWords && songKey) {
+      songKey = ""; lastRev = -1; items = []; active = -1; floatFocus = -1; $("lyrics").innerHTML = "";
+    }
+  }
+
+  const st = $("status");
+  if (!hasWords) {
+    const dots = '<span class="thinking"><i></i><i></i><i></i></span>';
+    const html = s.status === "searching" ? "正在查找歌词" + dots
+      : s.status === "translating" ? "正在翻译" + dots
+      : s.status === "not_found" ? esc(s.message || "没有找到这首歌的同步歌词")
+      : s.status === "no_translator" ? "没有可用的翻译服务"
+      : s.status === "error" ? "出错了：" + esc(s.message || "")
+      : s.status === "idle" ? (s.track ? "" : "在 Apple Music 里播放一首歌，这里会自动跟上")
+      : (s.message ? esc(s.message) : "");
+    if (st.innerHTML !== html) st.innerHTML = html;
+    st.classList.toggle("hidden", !html);
+  } else st.classList.add("hidden");
+
+  const pill = $("pill");
+  if (pill) {
+    let text = "", err = false, spin = false, isToast = false;
+    if (performance.now() < toastUntil && toastText) {
+      text = toastText; isToast = true;
+    } else if (hasWords) {
+      if (s.status === "translating") { text = "正在翻译" + (s.progress ? " " + s.progress : "…"); spin = true; }
+      else if (s.status === "error") { text = "翻译出错：" + (s.message || ""); err = true; }
+      else if (s.status === "no_translator") { text = "未配置翻译 API Key，仅显示原文"; err = true; }
+    }
+    pill.classList.toggle("show", !!text); pill.classList.toggle("err", err); pill.classList.toggle("toast", isToast);
+    const sp = pill.querySelector(".spinner"); if (sp) sp.style.display = spin ? "" : "none";
+    const t = pill.querySelector(".txt");
+    if (text && t.textContent !== text) t.textContent = text;
+    pill.title = text;
+  }
+  if (playing || wasPlaying !== playing) { frame(); wakeLoop(); }
+}
+
+let tickGen = 0, sse = null, sseOk = false;
+function startSSE() {
+  if (typeof EventSource === "undefined") return;
+  try { if (sse) sse.close(); } catch (e) {}
+  try {
+    const es = new EventSource("/events");
+    sse = es;
+    es.onopen = () => { sseOk = true; };
+    es.onmessage = (ev) => {
+      sseOk = true;
+      try { applyState(JSON.parse(ev.data)); } catch (e) {}
+    };
+    es.onerror = () => { sseOk = false; };
+  } catch (e) { sseOk = false; }
+}
+window.addEventListener("beforeunload", () => { try { if (sse) sse.close(); } catch (e) {} });
+
+function startTick() {
+  const g = ++tickGen;
+  const run = async () => {
+    if (g !== tickGen) return;
+    if (!sseOk) {
+      try {
+        const r = await fetch("/state?rev=" + (items.length ? lastRev : -1), { cache: "no-store" });
+        if (r.ok) applyState(await r.json());
+      } catch (e) {}
+    }
+    if (g !== tickGen) return;
+    const hidden = document.hidden && !pipWindow;
+    const busy = playing || lastStatus === "searching" || lastStatus === "translating";
+    hostWin().setTimeout(run, sseOk ? 3000 : (hidden ? 2500 : busy ? 400 : 1200));
+  };
+  run();
+}
+
+/* 交互控制 */
+const refit = () => { if (items.length) { fit(); relayout(false); snapAll(); } };
+function bumpScale(d) {
+  prefs.scale = clamp(+(prefs.scale + d).toFixed(2), .4, 2.5); savePrefs();
+  setVar("--fs", fontPx().toFixed(1) + "px"); measure(); relayout(false);
+}
+
+function applyLayoutPrefs() {
+  setVar("--gap", String(GAPS[prefs.gap]));
+  const mainLeft = document.body.classList.contains("album")
+    && !document.body.classList.contains("pip")
+    && !document.body.classList.contains("float")
+    && !pipWindow;
+  for (const d of docs()) {
+    const al = (d === document && mainLeft) ? "left" : "center";
+    d.documentElement.style.setProperty("--align", al);
+    d.documentElement.style.setProperty("--origin", al === "left" ? "left" : "center");
+    d.documentElement.style.setProperty("--justify", al === "left" ? "flex-start" : "center");
+  }
+}
+
+function offsetLabel() {
+  if (Math.abs(prefs.offset) < .01) return "默认";
+  return (prefs.offset < 0 ? "延后 " : "提前 ") + Math.abs(prefs.offset).toFixed(1) + "s";
+}
+
+function showToast(msg) {
+  toastText = msg; toastUntil = performance.now() + 1600;
+  const pill = $("pill");
+  if (pill) {
+    pill.classList.add("show", "toast"); pill.classList.remove("err");
+    const sp = pill.querySelector(".spinner"); if (sp) sp.style.display = "none";
+    const t = pill.querySelector(".txt"); if (t) t.textContent = msg;
+  }
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    toastText = "";
+    const p = $("pill");
+    if (p) { p.classList.remove("toast"); if (lastStatus === "ready" || lastStatus === "idle") p.classList.remove("show"); }
+  }, 1650);
+}
+
+function bumpOffset(d) {
+  prefs.offset = d === null ? 0 : clamp(+(prefs.offset + d).toFixed(2), -3, 3);
+  savePrefs(); syncSettings();
+  showToast("歌词同步：" + offsetLabel());
+  if (items.length) { const idx = indexAt(lyricPos()); if (idx !== active) setActive(idx); paintActive(lyricPos()); wakeLoop(); }
+}
+
+function currentMode() {
+  const cl = document.body.classList;
+  if (cl.contains("float")) return "float";
+  if (cl.contains("album")) return "album";
+  return cl.contains("pip") ? "pip" : "lyrics";
+}
+
+function syncSettings() {
+  const m = currentMode(), segModeVal = m === "pip" ? "lyrics" : m;
+  for (const [id, v] of [["segMode", segModeVal], ["segGap", prefs.gap], ["segRows", prefs.ctx], ["segBlur", prefs.blur], ["segMotion", prefs.motion]]) {
+    const box = $(id); if (box) box.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.v === String(v)));
+  }
+  setTxt("resetZoom", prefs.scale === 1 ? "自动" : Math.round(prefs.scale * 100) + "%");
+  setTxt("syncReset", offsetLabel());
+}
+const openSettings = (fromNative) => {
+  $("settings").classList.remove("hidden");
+  syncSettings();
+  if (isNative && !fromNative) postNative("expandSettings");
+};
+const closeSettings = () => {
+  const wasOpen = !$("settings").classList.contains("hidden");
+  $("settings").classList.add("hidden");
+  if (isNative && wasOpen) postNative("settingsClosed");
+};
+
+function bindSeg(id, fn) {
+  $(id).querySelectorAll("button").forEach((b) => { b.onclick = () => { fn(b.dataset.v); savePrefs(); syncSettings(); }; });
+}
+bindSeg("segMode", (v) => setViewMode(v));
+bindSeg("segGap", (v) => { prefs.gap = v; applyLayoutPrefs(); refit(); });
+bindSeg("segRows", (v) => { prefs.ctx = Number(v); refit(); });
+bindSeg("segBlur", (v) => { prefs.blur = v; relayout(false); });
+bindSeg("segMotion", (v) => { prefs.motion = v; BG.dirty = true; wakeLoop(); });
+
+$("bigger").onclick = () => { bumpScale(.1); syncSettings(); };
+$("smaller").onclick = () => { bumpScale(-.1); syncSettings(); };
+$("resetZoom").onclick = () => { prefs.scale = 1; savePrefs(); refit(); syncSettings(); };
+$("syncLater").onclick = () => bumpOffset(-.1);
+$("syncEarlier").onclick = () => bumpOffset(.1);
+$("syncReset").onclick = () => bumpOffset(null);
+$("nativeFloat").onclick = async () => {
+  closeSettings();
+  showToast("正在启动 Mac 原生置顶悬浮窗…");
+  try {
+    const r = await fetch("/float", { method: "POST" });
+    const d = r.ok ? await r.json() : { ok: false };
+    showToast(d.ok ? "已开启单行置顶悬浮窗（右上角菜单栏 ♪ 可锁定穿透）" : "原生悬浮窗启动失败");
+  } catch (e) { showToast("原生悬浮窗请求失败"); }
+};
+$("refresh").onclick = () => { songKey = ""; lastRev = -1; fetch("/refresh", { method: "POST" }); closeSettings(); showToast("正在切换歌词源…"); };
+$("settings").onclick = (e) => { if (e.target.id === "settings") closeSettings(); };
+$("closeSettings").onclick = closeSettings;
+for (const id of ["settingsBtn", "settingsBtn2"]) $(id).onclick = () => openSettings();
+$("mode").onclick = () => setViewMode("album");
+$("mode2").onclick = () => setViewMode("lyrics");
+for (const id of ["floatBtn", "floatBtn2"]) $(id).onclick = () => setViewMode("float");
+for (const id of ["fs", "fs2"]) $(id).onclick = toggleFullscreen;
+
+function syncModeLabels() {
+  const m = currentMode();
+  const label = m === "album" ? "歌词模式" : "专辑模式";
+  setTxt("mode", label); setTxt("mode2", label);
+  const segModeVal = m === "pip" ? "lyrics" : m;
+  const box = $("segMode");
+  if (box) box.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.v === segModeVal));
+  const popBtn = $("fwebPop");
+  if (popBtn) popBtn.style.display = (hasNativeSupport || ("documentPictureInPicture" in window)) ? "" : "none";
+  if ($("fpipRows") && pipWindow) setTxt("fpipRows", pipWindow.document.body.classList.contains("float") ? "多行" : "单行");
+}
+
+function setViewMode(mode, fromNative) {
+  if (isNative && !fromNative) {
+    postNative("mode:" + (mode === "lyrics" ? "pip" : mode));
+  }
+  const target = (mode === "lyrics" && isNative) ? "pip" : (mode === "pip" && !isNative && qs.get("pip") !== "1" ? "lyrics" : mode);
+  document.body.classList.toggle("album", target === "album");
+  document.body.classList.toggle("pip", target === "pip");
+  document.body.classList.toggle("float", target === "float");
+  if (!isNative && (target === "album" || target === "lyrics" || target === "float")) {
+    try { localStorage.setItem("amlyrics.mode", target); } catch (e) {}
+  }
+  fitFont = 0; floatFocus = -1; browsing = false; wheelAcc = 0; clearTimeout(browseTimer);
+  syncModeLabels(); applyLayoutPrefs(); refit(); wakeUI();
+}
+
+function cycleMode() {
+  if (pipWindow) {
+    pipWindow.document.body.classList.toggle("float");
+    fitFont = 0; floatFocus = -1; browsing = false; wheelAcc = 0;
+    syncModeLabels(); applyLayoutPrefs(); refit();
+    return;
+  }
+  const m = currentMode();
+  setViewMode(m === "album" ? "lyrics" : m === "float" ? "album" : "float");
+}
+
+$("fbtns").querySelectorAll("button").forEach((b) => {
+  b.onclick = (e) => {
+    e.stopPropagation();
+    const cmd = b.dataset.fcmd;
+    if (cmd === "native-lock") postNative("lock");
+    else if (cmd === "native-trans") postNative("transparent");
+    else if (cmd === "native-pip") postNative("mode:pip");
+    else if (cmd === "pip-rows" && pipWindow) cycleMode();
+    else if (cmd === "web-lyrics") setViewMode("lyrics");
+    else if (cmd === "web-album") setViewMode("album");
+    else if (cmd === "web-pop") {
+      if (hasNativeSupport) $("nativeFloat").click();
+      else if ("documentPictureInPicture" in window) $("pip").click();
+    } else if (cmd === "settings") {
+      if (isNative) postNative("settings"); else openSettings();
+    } else if (cmd === "close") {
+      if (pipWindow) pipWindow.close(); else if (isNative) postNative("hide");
+    }
+  };
+});
+function toggleFullscreen() {
+  if (document.fullscreenElement) document.exitFullscreen();
+  else if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => {});
+}
+document.addEventListener("fullscreenchange", () => document.body.classList.toggle("fullscreen", !!document.fullscreenElement));
+
+$("viewport").addEventListener("wheel", (e) => {
+  if (!items.length) return;
+  e.preventDefault();
+  const dy = e.deltaMode === 1 ? e.deltaY * 32 : e.deltaMode === 2 ? e.deltaY * 320 : e.deltaY;
+  if (isFloatMode()) {
+    if (!browsing) {
+      browseIdx = active >= 0 ? active : 0;
+      wheelAcc = 0;
+      browsing = true;
+    }
+    wheelAcc += dy;
+    let stepped = false;
+    while (Math.abs(wheelAcc) >= 40) {
+      const dir = wheelAcc > 0 ? 1 : -1;
+      wheelAcc -= dir * 40;
+      let next = browseIdx + dir;
+      while (next >= 0 && next < items.length && items[next].gap) next += dir;
+      if (next >= 0 && next < items.length) { browseIdx = next; stepped = true; }
+    }
+    if (stepped) relayout(false);
+  } else {
+    if (!browsing) {
+      const focus = active >= 0 ? active : 0;
+      browseScroll = items[focus].y - items[focus].top;
+      browsing = true;
+    }
+    browseScroll -= dy;
+    relayout(false);
+  }
+  clearTimeout(browseTimer);
+  browseTimer = setTimeout(() => { browsing = false; wheelAcc = 0; relayout(false); }, 2800);
+}, { passive: false });
+
+let editingZh = false, downPt = null, lastDragAt = -1e9;
+function onPtrDown(e) { if (e.button === 0) downPt = { x: e.screenX, y: e.screenY }; }
+function onPtrMove(e) {
+  if (!downPt) return;
+  if ((e.buttons & 1) === 0) { downPt = null; return; }
+  if (Math.hypot(e.screenX - downPt.x, e.screenY - downPt.y) >= 4) lastDragAt = performance.now();
+}
+function onPtrUp() { downPt = null; }
+document.addEventListener("mousedown", onPtrDown, true);
+document.addEventListener("mousemove", onPtrMove, true);
+document.addEventListener("mouseup", onPtrUp, true);
+
+async function seekToItem(idx) {
+  const it = items[idx];
+  if (!it || it.gap) return;
+  const gen = ++seekGen;
+  let target = Math.max(0, it.t - prefs.offset);
+  if (duration > 0) target = Math.min(target, Math.max(0, duration - .08));
+
+  browsing = false; wheelAcc = 0; clearTimeout(browseTimer);
+  seekPin = { t: it.t, until: performance.now() + 450 };
+  seekingUntil = performance.now() + 900;
+  syncClock(target, playing);
+  lastSec = -1;
+  setActive(idx);
+  frame();
+  wakeLoop();
+
+  try {
+    const r = await fetch("/seek", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ position: +target.toFixed(3) })
+    });
+    const d = await r.json().catch(() => ({ ok: false }));
+    if (gen !== seekGen) return;
+    seekingUntil = 0;
+    if (r.ok && d.ok) {
+      seekPin = { t: it.t, until: performance.now() + 450 };
+      syncClock(typeof d.position === "number" ? d.position : target, !!d.playing);
+      document.body.classList.toggle("paused", !d.playing);
+      lastSec = -1;
+      frame();
+      wakeLoop();
+    } else {
+      seekPin = null;
+      if (d.error) showToast(d.error);
+    }
+  } catch (err) {
+    if (gen !== seekGen) return;
+    seekingUntil = 0;
+    seekPin = null;
+    showToast("跳转播放进度失败");
+  }
+}
+
+$("lyrics").addEventListener("click", (e) => {
+  if (editingZh || performance.now() - lastDragAt < 250 || !e.target) return;
+  if (e.target.closest && e.target.closest("[contenteditable='true']")) return;
+  const row = e.target.closest && e.target.closest(".line");
+  if (!row || row.dataset.idx === undefined) return;
+  const idx = Number(row.dataset.idx);
+  if (!(idx >= 0 && idx < items.length) || items[idx].gap) return;
+
+  const onZh = e.target.closest && e.target.closest(".zh");
+  if (onZh) {
+    clearTimeout(zhSeekTimer);
+    if (e.detail >= 2) return;
+    zhSeekTimer = hostWin().setTimeout(() => {
+      if (!editingZh) seekToItem(idx);
+    }, 190);
+    return;
+  }
+  clearTimeout(zhSeekTimer);
+  seekToItem(idx);
+});
+
+$("lyrics").addEventListener("dblclick", (e) => {
+  clearTimeout(zhSeekTimer);
+  const zh = e.target.closest && e.target.closest(".zh");
+  if (!zh || zh.dataset.src === undefined || editingZh) return;
+  e.stopPropagation();
+  editingZh = true;
+  const orig = zh.textContent;
+  const srcIdx = Number(zh.dataset.src);
+  zh.contentEditable = "true";
+  zh.focus();
+  try {
+    const sel = hostWin().getSelection(), range = zh.ownerDocument.createRange();
+    range.selectNodeContents(zh); sel.removeAllRanges(); sel.addRange(range);
+  } catch (err) {}
+
+  let done = false;
+  const finish = async (save) => {
+    if (done) return;
+    done = true; editingZh = false;
+    zh.contentEditable = "false";
+    const val = zh.textContent.replace(/\s+/g, " ").trim();
+    if (!save || val === orig) { zh.textContent = orig; measure(); relayout(false); return; }
+    zh.textContent = val;
+    const item = items.find((x) => !x.gap && x.src === srcIdx);
+    if (item) item.zh = val;
+    measure(); relayout(false);
+    try {
+      const r = await fetch("/edit", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ index: srcIdx, zh: val }) });
+      showToast(r.ok ? "译文已保存至本地缓存" : "译文保存失败");
+    } catch (err) { showToast("译文保存失败"); }
+  };
+  zh.onkeydown = (ev) => {
+    ev.stopPropagation();
+    if (ev.key === "Enter") { ev.preventDefault(); finish(true); }
+    else if (ev.key === "Escape") { ev.preventDefault(); finish(false); }
+  };
+  zh.onblur = () => finish(true);
+});
+
+function onKey(e) {
+  if (editingZh || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.key === "+" || e.key === "=") { bumpScale(.1); syncSettings(); }
+  else if (e.key === "-") { bumpScale(-.1); syncSettings(); }
+  else if (e.key === "ArrowUp") { e.preventDefault(); prefs.ctx = prefs.ctx >= 5 ? 1 : prefs.ctx + 1; savePrefs(); refit(); syncSettings(); }
+  else if (e.key === "ArrowDown") { e.preventDefault(); prefs.ctx = prefs.ctx <= 1 ? 5 : prefs.ctx - 1; savePrefs(); refit(); syncSettings(); }
+  else if (e.key === "[" || e.key === "【") bumpOffset(-.1);
+  else if (e.key === "]" || e.key === "】") bumpOffset(.1);
+  else if (e.key === "Escape") { if (pipWindow) pipWindow.close(); else closeSettings(); }
+  else if (e.key === "f" || e.key === "F") toggleFullscreen();
+  else if (e.key === "m" || e.key === "M") cycleMode();
+}
+document.addEventListener("keydown", onKey);
+
+let idleTimer = null;
+function sleepUI(delay) {
+  clearTimeout(idleTimer);
+  idleTimer = setTimeout(() => {
+    if ($("settings").classList.contains("hidden")) {
+      for (const d of docs()) d.body.classList.add("idle");
+    }
+  }, delay);
+}
+function wakeUI() {
+  for (const d of docs()) d.body.classList.remove("idle");
+  sleepUI(isFloatMode() ? 1600 : 3000);
+}
+document.addEventListener("mousemove", wakeUI, { passive: true });
+document.addEventListener("mousedown", wakeUI, { passive: true });
+document.addEventListener("mouseleave", () => sleepUI(220), { passive: true });
+wakeUI();
+
+let resizeTimer = null;
+function onResize() { BG.resize(); clearTimeout(resizeTimer); resizeTimer = setTimeout(refit, 100); }
+window.addEventListener("resize", onResize);
+
+/* 置顶小窗（Document Picture-in-Picture，默认紧凑单行悬浮模式 <=1/5 屏幕） */
+$("pip").onclick = async () => {
+  if (pipWindow) { pipWindow.close(); return; }
+  if (!("documentPictureInPicture" in window)) {
+    alert("这个浏览器不支持置顶小窗。\n用 Edge 或 Chrome 打开本页就可以，Safari 暂时不行。");
+    return;
+  }
+  closeSettings();
+  const w = await documentPictureInPicture.requestWindow({ width: 540, height: 132 });
+  for (const sheet of Array.from(document.styleSheets)) {
+    try {
+      const style = w.document.createElement("style");
+      style.textContent = Array.from(sheet.cssRules).map((r) => r.cssText).join("\n");
+      w.document.head.appendChild(style);
+    } catch (e) {}
+  }
+  w.document.title = "悬浮歌词";
+  w.document.body.className = ["in-pip", "pip", "float", document.body.classList.contains("bilingual") ? "bilingual" : ""].filter(Boolean).join(" ");
+  pipWindow = w;
+  movedNodes = [$("bg"), $("scrim"), $("grain"), $("floatHud"), $("main"), $("floatBar")].filter(Boolean);
+  for (const el of movedNodes) w.document.body.appendChild(el);
+  document.body.classList.add("has-pip");
+  for (const n of ["--fs", "--gap", "--bg-bright"]) w.document.documentElement.style.setProperty(n, document.documentElement.style.getPropertyValue(n));
+  fitFont = 0; floatFocus = -1;
+  syncModeLabels(); applyLayoutPrefs(); BG.resize(); restartLoop(); startTick(); wakeUI(); setTimeout(refit, 50);
+
+  w.document.addEventListener("mousedown", onPtrDown, true);
+  w.document.addEventListener("mousemove", onPtrMove, true);
+  w.document.addEventListener("mouseup", onPtrUp, true);
+  w.document.addEventListener("mousemove", wakeUI, { passive: true });
+  w.document.addEventListener("mousedown", wakeUI, { passive: true });
+  w.document.addEventListener("mouseleave", () => sleepUI(220), { passive: true });
+  w.addEventListener("keydown", onKey);
+  w.addEventListener("resize", onResize);
+  w.addEventListener("pagehide", () => {
+    const before = document.getElementById("player");
+    for (const el of movedNodes) document.body.insertBefore(el, before);
+    movedNodes = []; pipWindow = null; document.body.classList.remove("has-pip");
+    fitFont = 0; floatFocus = -1;
+    syncModeLabels(); applyLayoutPrefs(); BG.resize(); restartLoop(); startTick(); wakeUI(); setTimeout(refit, 50);
+  });
+};
+if (!("documentPictureInPicture" in window)) $("pip").style.display = "none";
+
+window.showToast = showToast;
+window.bumpOffset = bumpOffset;
+window.openSettings = openSettings;
+window.setViewMode = setViewMode;
+
+if (isNative) {
+  document.body.classList.add("native");
+  for (const id of ["fs", "fs2", "pip", "nativeFloat"]) if ($(id)) $(id).style.display = "none";
+  $("nativeBar").querySelectorAll("button").forEach((b) => {
+    b.onclick = (e) => { e.stopPropagation(); postNative(b.dataset.ncmd); };
+  });
+  let dragOrigin = null, dragged = false;
+  document.addEventListener("mousedown", (e) => {
+    dragOrigin = null; dragged = false;
+    if (e.button !== 0 || e.detail >= 2 || editingZh) return;
+    if (e.target && e.target.closest && e.target.closest("button, a, .seg, #settingsBox, #nativeBar, [contenteditable='true']")) return;
+    dragOrigin = { x: e.screenX, y: e.screenY };
+  });
+  document.addEventListener("mousemove", (e) => {
+    if (!dragOrigin || dragged) return;
+    if ((e.buttons & 1) === 0) { dragOrigin = null; return; }
+    if (Math.hypot(e.screenX - dragOrigin.x, e.screenY - dragOrigin.y) >= 3) {
+      dragged = true; dragOrigin = null;
+      postNative("drag");
+    }
+  });
+  document.addEventListener("mouseup", () => { dragOrigin = null; dragged = false; });
+}
+
+let initMode = "album";
+try {
+  const sm = localStorage.getItem("amlyrics.mode");
+  if (!isNative && (sm === "lyrics" || sm === "float" || sm === "album")) initMode = sm;
+} catch (e) {}
+if (qs.get("lyrics") === "1") initMode = "lyrics";
+if (qs.get("album") === "1") initMode = "album";
+if (qs.get("pip") === "1") initMode = "pip";
+if (qs.get("float") === "1") initMode = "float";
+if (qs.get("transparent") === "1") document.body.classList.add("transparent");
+setVar("--fs", "48px");
+setViewMode(initMode, true);
+if (qs.get("settings") === "1") openSettings(true);
+BG.resize(); BG.push(null); startSSE(); startTick(); wakeLoop();
+</script>
+</body>
+</html>

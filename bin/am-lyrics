@@ -1,0 +1,10 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# am-lyrics — 给 Apple Music 的日语歌加中文翻译
+lib = File.expand_path('../lib', __dir__)
+$LOAD_PATH.unshift(lib) unless $LOAD_PATH.include?(lib)
+
+require 'am_lyrics'
+
+exit(AmLyrics::CLI.new(ARGV).run || 0)
